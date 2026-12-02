@@ -13,8 +13,8 @@ The current program validates an exact 32-byte key file, reads random nonce byte
 Linux x86_64 with NASM and binutils:
 
 ```bash
-nasm -Wall -Werror -f elf64 aead.asm -o aead.o
-ld -z noexecstack -o aead aead.o
+nasm -Wall -w-reloc-rel-dword -Werror -f elf64 aead.asm -o aead.o
+ld -no-pie -z noexecstack -o aead aead.o
 ./aead key.bin
 ```
 
