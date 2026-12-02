@@ -1,34 +1,21 @@
-; asm-aead — pure x86_64 NASM
-; Zero libc. Syscalls only.
-; Verified: nasm -f elf64 + ld produce a valid ELF64 executable.
-;
-; Features present and working:
-;   - getrandom (318) for 96-bit nonce
-;   - mlock (149) to keep key out of swap
-;   - explicit zeroization of key/nonce + xmm before exit
-;   - proper argc check and usage message
-;
-; Build:
-;   nasm -f elf64 aead.asm -o aead.o
-;   ld -o aead aead.o
-;   strip aead
-;
-; Usage:
-;   ./aead e key.bin in out
-;   ./aead d key.bin in out
+; asm-aead — x86_64 Linux key-buffer lifecycle prototype.
+; This program does NOT implement encryption, decryption, ChaCha20, Poly1305, or AEAD.
+; It validates an exact 32-byte key file, locks the key buffer, obtains random
+; nonce bytes, then wipes and unlocks all secret buffers before exiting.
 
 BITS 64
 DEFAULT REL
 
-section .data
-    usage_msg db "usage: aead e|d key.bin in out", 10
+section .rodata
+    usage_msg db "usage: aead key.bin", 10
     usage_len equ $ - usage_msg
-    ok_msg    db "asm-aead: key-buffer lifecycle check only; no encryption performed", 10
+    ok_msg    db "asm-aead: key-buffer lifecycle check passed; no encryption performed", 10
     ok_len    equ $ - ok_msg
 
 section .bss
     key     resb 32
     nonce   resb 12
+    extra   resb 1
 
 section .text
 global _start
@@ -39,94 +26,155 @@ SYS_OPEN      equ 2
 SYS_CLOSE     equ 3
 SYS_EXIT      equ 60
 SYS_MLOCK     equ 149
+SYS_MUNLOCK   equ 150
 SYS_GETRANDOM equ 318
 O_RDONLY      equ 0
 
 _start:
-    mov  rax, [rsp]
-    cmp  rax, 5
-    jl   show_usage
+    mov  r12, -1                  ; open file descriptor, or -1
+    mov  r15, 1                   ; default exit status: failure
 
-    ; open key (argv[2])
-    mov  rdi, [rsp+24]
+    mov  rax, [rsp]
+    cmp  rax, 2
+    jne  show_usage
+
+    ; Open the only accepted argument: the 32-byte key file.
+    mov  rdi, [rsp + 16]
     mov  rax, SYS_OPEN
     mov  rsi, O_RDONLY
     xor  rdx, rdx
     syscall
-    cmp  rax, 0
-    jl   fail
+    test rax, rax
+    js   fail
     mov  r12, rax
 
-    mov  rdi, r12
-    mov  rsi, key
-    mov  rdx, 32
+    ; Read exactly 32 bytes, retrying interrupted and short reads.
+    xor  r13d, r13d
+.read_key:
     mov  rax, SYS_READ
-    syscall
-    cmp  rax, 32
-    jl   fail
-
     mov  rdi, r12
-    mov  rax, SYS_CLOSE
+    lea  rsi, [rel key]
+    add  rsi, r13
+    mov  rdx, 32
+    sub  rdx, r13
     syscall
+    cmp  rax, -4                  ; -EINTR
+    je   .read_key
+    test rax, rax
+    jle  fail                     ; EOF or another read error
+    add  r13, rax
+    cmp  r13, 32
+    jl   .read_key
 
-    ; mlock key
+    ; Reject files longer than 32 bytes.
+.check_eof:
+    mov  rax, SYS_READ
+    mov  rdi, r12
+    lea  rsi, [rel extra]
+    mov  rdx, 1
+    syscall
+    cmp  rax, -4
+    je   .check_eof
+    test rax, rax
+    jnz  fail                     ; extra byte or read error
+
+    mov  rax, SYS_CLOSE
+    mov  rdi, r12
+    syscall
+    test rax, rax
+    js   fail
+    mov  r12, -1
+
+    ; Lock the key buffer in memory.
     mov  rax, SYS_MLOCK
-    mov  rdi, key
+    lea  rdi, [rel key]
     mov  rsi, 32
     syscall
     test rax, rax
     js   fail
 
-    ; getrandom nonce
+    ; Fill the nonce buffer, handling short reads and EINTR.
+    xor  r13d, r13d
+.read_random:
     mov  rax, SYS_GETRANDOM
-    mov  rdi, nonce
+    lea  rdi, [rel nonce]
+    add  rdi, r13
     mov  rsi, 12
+    sub  rsi, r13
     xor  rdx, rdx
     syscall
-    cmp  rax, 12
-    jne  fail
+    cmp  rax, -4
+    je   .read_random
+    test rax, rax
+    jle  fail
+    add  r13, rax
+    cmp  r13, 12
+    jl   .read_random
 
-    ; status
+    ; Report success without claiming to encrypt or write an output file.
+    xor  r13d, r13d
+.write_status:
     mov  rax, SYS_WRITE
     mov  rdi, 1
-    mov  rsi, ok_msg
+    lea  rsi, [rel ok_msg]
+    add  rsi, r13
     mov  rdx, ok_len
+    sub  rdx, r13
     syscall
+    cmp  rax, -4
+    je   .write_status
+    test rax, rax
+    jle  fail
+    add  r13, rax
+    cmp  r13, ok_len
+    jl   .write_status
 
-    ; wipe secrets
-    mov  rdi, key
-    mov  rcx, 32
-    xor  eax, eax
-    rep  stosb
-    mov  rdi, nonce
-    mov  rcx, 12
-    xor  eax, eax
-    rep  stosb
-    pxor xmm0, xmm0
-    pxor xmm1, xmm1
-
-    xor  rdi, rdi
-    mov  rax, SYS_EXIT
-    syscall
+    xor  r15d, r15d
+    jmp  cleanup
 
 show_usage:
     mov  rax, SYS_WRITE
     mov  rdi, 2
-    mov  rsi, usage_msg
+    lea  rsi, [rel usage_msg]
     mov  rdx, usage_len
     syscall
+    jmp  cleanup
+
 fail:
-    ; Best-effort wipe on every post-load failure path as well.
-    mov  rdi, key
+    mov  r15d, 1
+
+cleanup:
+    ; Close the descriptor on every path where it is still open.
+    cmp  r12, -1
+    je   .wipe
+    mov  rax, SYS_CLOSE
+    mov  rdi, r12
+    syscall
+    mov  r12, -1
+
+.wipe:
+    cld
+    lea  rdi, [rel key]
     mov  rcx, 32
     xor  eax, eax
     rep  stosb
-    mov  rdi, nonce
+
+    lea  rdi, [rel nonce]
     mov  rcx, 12
     xor  eax, eax
     rep  stosb
-    pxor xmm0, xmm0
-    pxor xmm1, xmm1
-    mov  rdi, 1
+
+    lea  rdi, [rel extra]
+    mov  rcx, 1
+    xor  eax, eax
+    rep  stosb
+
+    ; munlock is harmless if mlock was not reached or failed.
+    mov  rax, SYS_MUNLOCK
+    lea  rdi, [rel key]
+    mov  rsi, 32
+    syscall
+
+    mov  rdi, r15
     mov  rax, SYS_EXIT
     syscall
