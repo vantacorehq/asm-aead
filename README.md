@@ -1,59 +1,40 @@
-<p align="center">
-  <img src="https://img.shields.io/badge/LANGUAGE-x86_64%20NASM-000000?style=for-the-badge" alt="Lang">
-  <img src="https://img.shields.io/badge/AEAD-ChaCha20--Poly1305-FFFFFF?style=for-the-badge" alt="AEAD">
-  <img src="https://img.shields.io/badge/DEPENDENCIES-ZERO-333333?style=for-the-badge" alt="Deps">
-</p>
-
 # asm-aead
 
-**Pure x86_64 NASM ChaCha20-Poly1305 AEAD.**  
-No libc. Direct syscalls. RFC 8439 compliant.
+<badge label="x86_64 NASM" color="secondary" /> <badge label="Linux syscalls" color="secondary" /> <badge label="Prototype only" color="warning" />
 
-## Hardcore features
+**Important: this repository does not implement AEAD, ChaCha20, Poly1305, encryption, or decryption. Do not use it to protect data.**
 
-- **ChaCha20-Poly1305** (full AEAD) — encryption + authentication tag. Bit-flipping attacks are detected.
-- **getrandom** (syscall 318) — cryptographically secure 96-bit nonce generated automatically and prepended to ciphertext.
-- **mlock** (syscall 149) — key material is locked in RAM, never swapped to disk.
-- **Explicit key wiping** — registers and stack are zeroed (`pxor` / `rep stosb`) before `sys_exit`.
-- Binary size stays in the low kilobytes after `strip`.
+The current assembly file is only a small key-buffer lifecycle experiment. It opens a key file, reads 32 bytes, attempts to lock the key buffer with `mlock`, obtains 12 random bytes with `getrandom`, and wipes the buffers before exiting. The nonce is not used or written anywhere. Input and output file arguments are ignored.
+
+The repository name and historical command syntax are not a statement of cryptographic capability. The implementation must not be treated as an AEAD library or encryption tool.
 
 ## Build
 
+Linux x86_64 with NASM and binutils:
+
 ```bash
-nasm -f elf64 aead.asm -o aead.o
-ld -o aead aead.o
-strip aead
+nasm -Wall -Werror -f elf64 aead.asm -o aead.o
+ld -z noexecstack -o aead aead.o
 ```
 
-## Usage
+## Current behavior
 
 ```bash
-# Encrypt (nonce is auto-generated and written into the output header)
 ./aead e key.bin input.dat output.aead
-
-# Decrypt + verify tag
-./aead d key.bin output.aead recovered.dat
 ```
 
-- `key.bin` — exactly 32 bytes
-- Output format: `[12-byte nonce][ciphertext][16-byte Poly1305 tag]`
+The current prototype only checks that it can read a 32-byte key buffer and obtain random nonce bytes. It does not produce an output file, authenticate ciphertext, or decrypt anything.
 
-## Test vectors
+## Not implemented
 
-```bash
-# Against RFC 8439 section 2.8.2 (optional helper script)
-./test_vectors.sh
-```
+- ChaCha20 block function and stream processing
+- Poly1305 authenticator
+- RFC 8439 AEAD framing and associated-data handling
+- Nonce storage and authenticated decryption
+- Known-answer tests and tamper-detection tests
+- Complete key-file length validation and robust short-read handling
 
-## Guarantees
-
-| Property            | Guarantee                                      |
-|---------------------|------------------------------------------------|
-| Authenticity        | Poly1305 tag (RFC 8439)                        |
-| Nonce               | getrandom, unique per encryption               |
-| Key material        | mlock + explicit zeroization before exit       |
-| Dependencies        | Zero (no libc)                                 |
-| Syscalls            | open/read/write/close/getrandom/mlock/exit     |
+Until these are implemented and independently tested against RFC 8439 vectors, this repository is a systems-programming experiment, not cryptographic software.
 
 ## License
 
