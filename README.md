@@ -1,12 +1,12 @@
 # asm-aead
 
-**x86_64 NASM · Linux syscalls · Prototype only**
+**x86_64 NASM · Linux syscalls · Key-buffer lifecycle prototype**
 
-**Important: this repository does not implement AEAD, ChaCha20, Poly1305, encryption, or decryption. Do not use it to protect data.**
+**Prototype only — not cryptographic software**
 
-The current assembly file is only a small key-buffer lifecycle experiment. It opens a key file, reads 32 bytes, attempts to lock the key buffer with `mlock`, obtains 12 random bytes with `getrandom`, and wipes the buffers before exiting. The nonce is not used or written anywhere. Input and output file arguments are ignored.
+This repository does **not** implement AEAD, ChaCha20, Poly1305, encryption, or decryption. Do not use it to protect data.
 
-The repository name and historical command syntax are not a statement of cryptographic capability. The implementation must not be treated as an AEAD library or encryption tool.
+The current program validates an exact 32-byte key file, reads random nonce bytes with getrandom, attempts to lock the key buffer with mlock, and wipes and unlocks its buffers before exit. The nonce is not used or written anywhere. No input or output payload files are accepted.
 
 ## Build
 
@@ -15,15 +15,18 @@ Linux x86_64 with NASM and binutils:
 ```bash
 nasm -Wall -Werror -f elf64 aead.asm -o aead.o
 ld -z noexecstack -o aead aead.o
+./aead key.bin
 ```
 
-## Current behavior
+The key file must contain exactly 32 bytes. Short and oversized files are rejected.
+
+## Tests
 
 ```bash
-./aead e key.bin input.dat output.aead
+bash test_aead.sh ./aead
 ```
 
-The current prototype only checks that it can read a 32-byte key buffer and obtain random nonce bytes. It does not produce an output file, authenticate ciphertext, or decrypt anything.
+The regression script checks valid, short, oversized, missing, and omitted key-file arguments.
 
 ## Not implemented
 
@@ -32,9 +35,9 @@ The current prototype only checks that it can read a 32-byte key buffer and obta
 - RFC 8439 AEAD framing and associated-data handling
 - Nonce storage and authenticated decryption
 - Known-answer tests and tamper-detection tests
-- Complete key-file length validation and robust short-read handling
+- Any encryption or decryption operation
 
-Until these are implemented and independently tested against RFC 8439 vectors, this repository is a systems-programming experiment, not cryptographic software.
+Until those components are implemented and independently tested against RFC 8439 vectors, this repository remains a systems-programming experiment, not cryptographic software.
 
 ## License
 
