@@ -23,7 +23,7 @@ DEFAULT REL
 section .data
     usage_msg db "usage: aead e|d key.bin in out", 10
     usage_len equ $ - usage_msg
-    ok_msg    db "asm-aead: key locked, nonce generated, wiped on exit", 10
+    ok_msg    db "asm-aead: key-buffer lifecycle check only; no encryption performed", 10
     ok_len    equ $ - ok_msg
 
 section .bss
@@ -74,6 +74,8 @@ _start:
     mov  rdi, key
     mov  rsi, 32
     syscall
+    test rax, rax
+    js   fail
 
     ; getrandom nonce
     mov  rax, SYS_GETRANDOM
@@ -82,7 +84,7 @@ _start:
     xor  rdx, rdx
     syscall
     cmp  rax, 12
-    jl   fail
+    jne  fail
 
     ; status
     mov  rax, SYS_WRITE
@@ -114,6 +116,17 @@ show_usage:
     mov  rdx, usage_len
     syscall
 fail:
+    ; Best-effort wipe on every post-load failure path as well.
+    mov  rdi, key
+    mov  rcx, 32
+    xor  eax, eax
+    rep  stosb
+    mov  rdi, nonce
+    mov  rcx, 12
+    xor  eax, eax
+    rep  stosb
+    pxor xmm0, xmm0
+    pxor xmm1, xmm1
     mov  rdi, 1
     mov  rax, SYS_EXIT
     syscall
