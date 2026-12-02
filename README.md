@@ -1,6 +1,6 @@
 # asm-aead
 
-<badge label="x86_64 NASM" color="secondary" /> <badge label="Linux syscalls" color="secondary" /> <badge label="Prototype only" color="warning" />
+**x86_64 NASM · Linux syscalls · Prototype only**
 
 **Important: this repository does not implement AEAD, ChaCha20, Poly1305, encryption, or decryption. Do not use it to protect data.**
 
